@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Abyss Diver: Deep Sea Campaign</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Rajdhani:wght@500;700&display=swap');
+
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Rajdhani', sans-serif; user-select: none; }
+        #game-container { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+        canvas { display: block; }
+        
+        .ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; display: flex; flex-direction: column;
+            justify-content: space-between; padding: 20px; box-sizing: border-box;
+        }
+        .hud-panel {
+            background: rgba(0, 0, 0, 0.6);
+            border: 1px solid rgba(255,255,255,0.2);
+            padding: 10px 20px;
+            border-radius: 8px;
+            backdrop-filter: blur(4px);
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
+        }
+
+        .heart-container { display: flex; gap: 8px; }
+        .heart {
+            width: 24px; height: 24px; background-color: #ef4444;
+            clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+            transition: transform 0.2s;
+        }
+        .heart.lost { background-color: #334155; transform: scale(0.8); opacity: 0.5; }
+
+        .bar-wrap { width: 200px; height: 16px; background: #1e293b; border-radius: 8px; overflow: hidden; margin-top: 4px; border: 1px solid #475569; }
+        .bar-fill { height: 100%; transition: width 0.1s linear; }
+        .oxygen-fill { background: linear-gradient(90deg, #0ea5e9, #38bdf8); box-shadow: 0 0 8px #38bdf8; }
+        .boss-fill { background: linear-gradient(90deg, #ef4444, #f87171); box-shadow: 0 0 8px #ef4444; width: 100%; }
+
+        .overlay-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 50; pointer-events: auto; transition: opacity 0.3s;
+        }
+        .hidden { opacity: 0; pointer-events: none; }
+        
+        h1 { font-family: 'Press Start 2P', cursive; color: #38bdf8; font-size: 2.5rem; margin-bottom: 1rem; text-shadow: 0 0 20px rgba(56, 189, 248, 0.6); text-align: center; line-height: 1.4; }
+        .btn {
+            background: linear-gradient(45deg, #0ea5e9, #2563eb); border: none; padding: 15px 40px;
+            color: white; font-family: 'Press Start 2P', cursive; font-size: 1rem; cursor: pointer;
+            border-radius: 4px; box-shadow: 0 4px 0 #1e40af; transition: transform 0.1s; margin-top: 20px;
+        }
+        .btn:active { transform: translateY(4px); box-shadow: 0 0 0 #1e40af; }
+        
+        .scanlines {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0) 50%, rgba(0,0,0,0.2) 50%, rgba(0,0,0,0.2));
+            background-size: 100% 4px; pointer-events: none; z-index: 40; opacity: 0.3;
+        }
+        .vignette {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: radial-gradient(circle, rgba(0,0,0,0) 60%, rgba(0,0,0,0.8) 100%);
+            pointer-events: none; z-index: 39;
+        }
+        .damage-flash { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(239, 68, 68, 0.4); opacity: 0; pointer-events: none; z-index: 30; transition: opacity 0.1s; }
+        
+        .level-badge {
+            position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+            font-family: 'Press Start 2P', cursive; font-size: 1.5rem; color: rgba(255,255,255,0.1);
+            pointer-events: none; z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    <div class="scanlines"></div>
+    <div class="vignette"></div>
+    <div id="damageFlash" class="damage-flash"></div>
+    <div id="levelBadge" class="level-badge">LEVEL 1</div>
+
+    <!-- HUD -->
+    <div id="uiLayer" class="ui-layer hidden">
+        <div class="flex justify-between items-start w-full">
+            <div class="hud-panel">
+                <div class="text-xs text-slate-400 font-bold tracking-widest mb-1">DIVER STATUS</div>
+                <div class="heart-container" id="heartsDisplay">
+                    <div class="heart"></div><div class="heart"></div><div class="heart"></div>
+                </div>
+                <div class="mt-2 text-xs text-sky-300 font-bold">OXYGEN</div>
+                <div class="bar-wrap"><div id="oxygenBar" class="bar-fill oxygen-fill" style="width: 100%"></div></div>
+            </div>
+
+            <div class="hud-panel text-center">
+                <div class="text-xs text-slate-400 font-bold tracking-widest">DEPTH</div>
+                <div id="depthDisplay" class="text-2xl text-white font-bold font-mono">0m</div>
+                <div class="text-xs text-amber-400 mt-1">SCORE: <span id="scoreDisplay">0</span></div>
+            </div>
+
+            <!-- Boss HUD (Hidden by default) -->
+            <div id="bossHud" class="hud-panel hidden" style="border-color: #ef4444; background: rgba(50,0,0,0.8);">
+                <div class="text-xs text-red-400 font-bold tracking-widest mb-1">LEVIATHAN</div>
+                <div class="bar-wrap"><div id="bossBar" class="bar-fill boss-fill"></div></div>
+            </div>
+        </div>
+        
+        <div class="absolute bottom-10 left-1/2 transform -translate-x-1/2 text-white/50 text-sm animate-pulse">
+            [SPACE] TO ATTACK
+        </div>
+    </div>
+
+    <!-- Start Screen -->
+    <div id="startScreen" class="overlay-screen">
+        <h1>ABYSS DIVER</h1>
+        <div class="text-slate-300 mb-8 text-center max-w-md leading-relaxed">
+            <p class="mb-4 text-lg">Descend into the unknown.</p>
+            <div class="grid grid-cols-2 gap-4 text-sm text-left bg-slate-900 p-4 rounded border border-slate-700">
+                <div>🌊 Level 1: <span class="text-blue-400">The Shallows</span></div>
+                <div>💣 Level 2: <span class="text-orange-400">The Minefield</span></div>
+                <div>👹 Level 3: <span class="text-red-500">The Abyss</span></div>
+                <div>⚔️ Fight • 🏊 Swim • 🫧 Survive</div>
+            </div>
+        </div>
+        <button class="btn" onclick="startGame()">INITIATE DIVE</button>
+    </div>
+
+    <!-- Level Complete Screen -->
+    <div id="levelScreen" class="overlay-screen hidden">
+        <h1 id="levelTitle" class="text-green-400">SECTOR CLEARED</h1>
+        <p id="levelDesc" class="text-slate-300 mb-8 text-center max-w-md">Preparing for next descent...</p>
+        <div class="text-amber-400 font-mono mb-8">SCORE: <span id="levelScore">0</span></div>
+        <button class="btn" onclick="nextLevel()">DESCEND DEEPER</button>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="gameOverScreen" class="overlay-screen hidden">
+        <h1 id="endTitle" class="text-red-500">CRITICAL FAILURE</h1>
+        <p id="endReason" class="text-slate-300 mb-4">Oxygen Depleted</p>
+        <p class="text-amber-400 font-mono text-xl mb-8">FINAL SCORE: <span id="finalScore">0</span></p>
+        <button class="btn" onclick="resetGame()">REBOOT SYSTEM</button>
+    </div>
+    
+    <!-- Victory Screen -->
+    <div id="victoryScreen" class="overlay-screen hidden">
+        <h1 class="text-yellow-400">MISSION ACCOMPLISHED</h1>
+        <p class="text-slate-300 mb-4">You have conquered the abyss!</p>
+        <p class="text-amber-400 font-mono text-xl mb-8">FINAL SCORE: <span id="victoryScore">0</span></p>
+        <button class="btn" onclick="resetGame()">PLAY AGAIN</button>
+    </div>
+</div>
+
+<script>
+    // --- Setup ---
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+    window.addEventListener('resize', resize); resize();
+
+    // Input
+    const keys = { ArrowUp:false, ArrowDown:false, ArrowLeft:false, ArrowRight:false, w:false, a:false, s:false, d:false, " ":false };
+    window.addEventListener('keydown', e => { if(keys.hasOwnProperty(e.key)) keys[e.key] = true; });
+    window.addEventListener('keyup', e => { if(keys.hasOwnProperty(e.key)) keys[e.key] = false; });
+
+    // Game State
+    let gameState = 'START';
+    let animationId, score = 0;
+    let currentLevel = 1;
+    const MAX_LEVELS = 3;
+    
+    // Level Configurations
+    const LEVELS = {
+        1: {
+            name: "THE SHALLOWS",
+            depth: "200m",
+            color: { bg: '#0c4a6e', gradient: ['#0c4a6e', '#075985'] },
+            length: 2000,
+            spawns: { jelly: 0.02, mine: 0, shark: 0, oxygen: 0.015 },
+            boss: false
+        },
+        2: {
+            name: "THE MINEFIELD",
+            depth: "800m",
+            color: { bg: '#1e1b4b', gradient: ['#1e1b4b', '#312e81'] },
+            length: 3000,
+            spawns: { jelly: 0.01, mine: 0.02, shark: 0.005, oxygen: 0.012 },
+            boss: false
+        },
+        3: {
+            name: "THE ABYSS",
+            depth: "3000m",
+            color: { bg: '#020617', gradient: ['#020617', '#000000'] },
+            length: 4000,
+            spawns: { jelly: 0.015, mine: 0.01, shark: 0.015, oxygen: 0.01 },
+            boss: true
+        }
+    };
+
+    // Entities
+    let player, enemies = [], projectiles = [], particles = [], collectibles = [], finishLine = null, boss = null;
+    let distance = 0;
+    let levelConfig = null;
+
+    // --- Classes ---
+
+    class Player {
+        constructor() {
+            this.w = 40; this.h = 60;
+            this.x = 100; this.y = canvas.height/2;
+            this.vx = 0; this.vy = 0;
+            this.speed = 5; this.friction = 0.9;
+            this.angle = 0;
+            
+            this.maxHp = 3; this.hp = 3;
+            this.maxOx = 100; this.oxygen = 100;
+            this.oxRate = 0.05;
+            
+            this.attacking = false;
+            this.attackTimer = 0;
+            this.invuln = 0;
+        }
+
+        update() {
+            // Movement
+            if (keys.ArrowUp || keys.w) this.vy -= 0.8;
+            if (keys.ArrowDown || keys.s) this.vy += 0.8;
+            if (keys.ArrowLeft || keys.a) this.vx -= 0.8;
+            if (keys.ArrowRight || keys.d) this.vx += 0.8;
+
+            this.vx *= this.friction; this.vy *= this.friction;
+            this.x += this.vx; this.y += this.vy;
+
+            // Bounds
+            if(this.x < 0) this.x = 0;
+            if(this.y < 0) this.y = 0;
+            if(this.y > canvas.height - this.h) this.y = canvas.height - this.h;
+
+            // Angle
+            this.angle = this.vy * 0.1;
+
+            // Oxygen
+            this.oxygen -= this.oxRate;
+            if(this.oxygen <= 0) endGame("OXYGEN CRITICAL");
+
+            // Attack
+            if(this.attackTimer > 0) this.attackTimer--;
+            if(keys[" "] && this.attackTimer <= 0) {
+                this.attacking = true;
+                this.attackTimer = 20;
+                projectiles.push(new MeleeHit(this.x + this.w, this.y + this.h/2, this.vx, this.vy));
+            } else if (this.attackTimer <= 10) {
+                this.attacking = false;
+            }
+
+            if(this.invuln > 0) this.invuln--;
+        }
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x + this.w/2, this.y + this.h/2);
+            ctx.rotate(this.angle);
+
+            if(this.invuln > 0 && Math.floor(Date.now()/100)%2===0) ctx.globalAlpha = 0.5;
+
+            // Diver Sprite
+            ctx.fillStyle = '#f59e0b';
+            ctx.beginPath(); ctx.roundRect(-15, -20, 30, 40, 10); ctx.fill();
+            
+            ctx.fillStyle = '#cbd5e1'; 
+            ctx.beginPath(); ctx.arc(0, -15, 14, 0, Math.PI*2); ctx.fill();
+            
+            ctx.fillStyle = '#0ea5e9';
+            ctx.beginPath(); ctx.arc(4, -15, 8, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#bae6fd';
+            ctx.beginPath(); ctx.arc(6, -17, 3, 0, Math.PI*2); ctx.fill();
+
+            ctx.fillStyle = '#334155';
+            ctx.beginPath(); ctx.ellipse(-20, 15, 10, 4, Math.PI/4 + (this.vx*0.1), 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(-20, -15, 10, 4, -Math.PI/4 - (this.vx*0.1), 0, Math.PI*2); ctx.fill();
+
+            if(this.attacking) {
+                ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 4;
+                ctx.beginPath(); ctx.moveTo(10, 10); ctx.lineTo(40, -10); ctx.stroke();
+                ctx.fillStyle = '#ef4444';
+                ctx.beginPath(); ctx.moveTo(40, -10); ctx.lineTo(45, -15); ctx.lineTo(45, -5); ctx.fill();
+            } else {
+                ctx.strokeStyle = '#64748b'; ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.moveTo(10, 10); ctx.lineTo(30, 20); ctx.stroke();
+            }
+
+            ctx.restore();
+        }
+
+        hit() {
+            if(this.invuln > 0) return;
+            this.hp--;
+            this.invuln = 60;
+            updateHearts();
+            flashDamage();
+            if(this.hp <= 0) endGame("DIVER TERMINATED");
+        }
+    }
+
+    class MeleeHit {
+        constructor(x, y, vx, vy) {
+            this.x = x; this.y = y; this.vx = vx + 10; this.vy = vy;
+            this.life = 10; this.w = 40; this.h = 40;
+        }
+        update() {
+            this.x += this.vx; this.y += this.vy;
+            this.life--;
+        }
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI*2); ctx.fill();
+            ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(-20, 0); ctx.stroke();
+            ctx.restore();
+        }
+    }
+
+    class Enemy {
+        constructor(type) {
+            this.type = type;
+            this.marked = false;
+            this.x = canvas.width + 50;
+            this.y = Math.random() * (canvas.height - 100) + 50;
+            
+            if(type === 'jelly') {
+                this.hp = 1; this.w = 40; this.h = 40;
+                this.vx = -2 - (currentLevel * 0.5); 
+                this.color = '#c084fc';
+            } else if (type === 'mine') {
+                this.hp = 1; this.w = 40; this.h = 40;
+                this.vx = -3 - (currentLevel * 0.5);
+                this.color = '#475569';
+            } else if (type === 'shark') {
+                this.hp = 2; this.w = 80; this.h = 40;
+                this.vx = -6 - (currentLevel * 0.5);
+                this.color = '#64748b';
+            }
+            this.flash = 0;
+        }
+
+        update() {
+            this.x += this.vx;
+            if(this.type === 'jelly') this.y += Math.sin(Date.now()/300)*1;
+            if(this.type === 'shark') {
+                // Sharks track player slightly
+                if(player.y > this.y) this.y += 0.5;
+                else this.y -= 0.5;
+            }
+            
+            if(this.x < -100) this.marked = true;
+            if(this.flash > 0) this.flash--;
+        }
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            if(this.flash > 0) ctx.filter = 'brightness(2)';
+
+            if(this.type === 'jelly') {
+                ctx.fillStyle = 'rgba(192, 132, 252, 0.6)';
+                ctx.beginPath(); ctx.arc(0, -10, 20, Math.PI, 0); ctx.fill();
+                ctx.strokeStyle = 'rgba(192, 132, 252, 0.8)'; ctx.lineWidth = 2;
+                for(let i=-15; i<=15; i+=5) {
+                    ctx.beginPath(); ctx.moveTo(i, -10); ctx.lineTo(i + Math.sin(Date.now()/200+i)*5, 30); ctx.stroke();
+                }
+            } else if (this.type === 'mine') {
+                ctx.fillStyle = '#334155';
+                ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = '#94a3b8';
+                for(let i=0; i<8; i++) { ctx.rotate(Math.PI/4); ctx.beginPath(); ctx.moveTo(0,-20); ctx.lineTo(5,-30); ctx.lineTo(-5,-30); ctx.fill(); }
+                if(Math.floor(Date.now()/300)%2===0) { ctx.fillStyle='#ef4444'; ctx.beginPath(); ctx.arc(0,0,5,0,Math.PI*2); ctx.fill(); }
+            } else if (this.type === 'shark') {
+                ctx.fillStyle = '#64748b';
+                ctx.beginPath(); ctx.ellipse(0, 0, 40, 20, 0, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.moveTo(-30, 0); ctx.lineTo(-50, -15); ctx.lineTo(-50, 15); ctx.fill();
+                ctx.beginPath(); ctx.moveTo(10, -15); ctx.lineTo(0, -30); ctx.lineTo(-10, -15); ctx.fill();
+                ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(25, -5, 3, 0, Math.PI*2); ctx.fill();
+            }
+
+            ctx.restore();
+        }
+        
+        takeDamage() {
+            this.hp--;
+            this.flash = 5;
+            if(this.hp <= 0) {
+                this.marked = true;
+                score += (this.type==='shark'? 200 : 100);
+                for(let i=0; i<8; i++) particles.push(new Particle(this.x, this.y, (Math.random()-0.5)*5, (Math.random()-0.5)*5, this.color, 4));
+            }
+        }
+    }
+
+    class Boss {
+        constructor() {
+            this.x = canvas.width + 200;
+            this.y = canvas.height/2;
+            this.targetY = canvas.height/2;
+            this.w = 200; this.h = 100;
+            this.hp = 50; this.maxHp = 50;
+            this.state = 'ENTER';
+            this.timer = 0;
+            this.flash = 0;
+        }
+
+        update() {
+            this.timer++;
+            
+            if(this.state === 'ENTER') {
+                this.x -= 2;
+                if(this.x < canvas.width - 250) {
+                    this.state = 'IDLE';
+                    document.getElementById('bossHud').classList.remove('hidden');
+                }
+            } else {
+                this.targetY = (canvas.height/2) + Math.sin(this.timer/100) * 200;
+                this.y += (this.targetY - this.y) * 0.02;
+
+                if(this.timer % 120 === 0) {
+                    enemies.push(new BossProjectile(this.x - 50, this.y));
+                }
+            }
+            
+            if(this.flash > 0) this.flash--;
+        }
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            if(this.flash > 0) ctx.filter = 'brightness(3)';
+
+            let time = Date.now() / 200;
+            ctx.fillStyle = '#7f1d1d';
+            
+            ctx.beginPath(); ctx.ellipse(0, 0, 60, 40, 0, 0, Math.PI*2); ctx.fill();
+            
+            ctx.fillStyle = '#fbbf24';
+            ctx.shadowBlur = 20; ctx.shadowColor = '#fbbf24';
+            ctx.beginPath(); ctx.arc(-30, -10, 10, 0, Math.PI*2); ctx.fill();
+            ctx.shadowBlur = 0;
+
+            ctx.fillStyle = '#450a0a';
+            for(let i=1; i<6; i++) {
+                let offset = Math.sin(time + i) * 20;
+                ctx.beginPath();
+                ctx.ellipse(-i*40, offset, 50 - i*5, 30 - i*2, 0, 0, Math.PI*2);
+                ctx.fill();
+            }
+
+            ctx.restore();
+        }
+
+        takeDamage() {
+            this.hp--;
+            this.flash = 5;
+            updateBossBar();
+            if(this.hp <= 0) {
+                this.marked = true;
+                victory();
+            }
+        }
+    }
+
+    class BossProjectile {
+        constructor(x, y) {
+            this.x = x; this.y = y; this.w=20; this.h=20;
+            this.vx = -8; this.vy = (Math.random()-0.5)*4;
+            this.marked = false;
+            this.type = 'proj';
+        }
+        update() { this.x += this.vx; this.y += this.vy; if(this.x < -50) this.marked = true; }
+        draw() {
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath(); ctx.arc(this.x, this.y, 8, 0, Math.PI*2); ctx.fill();
+            ctx.shadowBlur = 10; ctx.shadowColor = '#ef4444';
+            ctx.fill(); ctx.shadowBlur = 0;
+        }
+    }
+
+    class Collectible {
+        constructor() {
+            this.x = canvas.width + 50; this.y = Math.random() * (canvas.height - 100) + 50;
+            this.size = 15; this.vx = -3; this.marked = false;
+        }
+        update() { this.x += this.vx; if(this.x < -50) this.marked = true; }
+        draw() {
+            ctx.save(); ctx.translate(this.x, this.y);
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.6)'; ctx.strokeStyle = 'white'; ctx.lineWidth=2;
+            ctx.beginPath(); ctx.arc(0, 0, this.size, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = 'white'; ctx.beginPath(); ctx.arc(-5, -5, 3, 0, Math.PI*2); ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    class Particle {
+        constructor(x, y, vx, vy, color, size) {
+            this.x=x; this.y=y; this.vx=vx; this.vy=vy; this.color=color; this.size=size; this.life=1.0;
+        }
+        update() { this.x+=this.vx; this.y+=this.vy; this.life-=0.03; }
+        draw() { ctx.globalAlpha=this.life; ctx.fillStyle=this.color; ctx.beginPath(); ctx.arc(this.x,this.y,this.size,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; }
+    }
+
+    class FinishLine {
+        constructor() {
+            this.x = canvas.width + 100;
+            this.targetX = canvas.width - 100;
+            this.arrived = false;
+        }
+        update() {
+            if(this.x > this.targetX) this.x -= 2;
+            else this.arrived = true;
+        }
+        draw() {
+            ctx.save(); ctx.translate(this.x, canvas.height/2);
+            ctx.fillStyle = '#fbbf24'; ctx.fillRect(-10, -canvas.height/2, 20, canvas.height);
+            ctx.shadowBlur = 20; ctx.shadowColor = '#fbbf24';
+            ctx.fillStyle = `rgba(251, 191, 36, ${0.3 + Math.sin(Date.now()/200)*0.2})`;
+            ctx.fillRect(-20, -canvas.height/2, 40, canvas.height);
+            ctx.shadowBlur = 0;
+            ctx.rotate(-Math.PI/2); ctx.fillStyle = '#fff'; ctx.font = '20px Rajdhani'; ctx.textAlign = 'center';
+            ctx.fillText("ESCAPE POD", 0, 5);
+            ctx.restore();
+        }
+    }
+
+    // --- Game Functions ---
+
+    function initLevel(lvl) {
+        currentLevel = lvl;
+        levelConfig = LEVELS[lvl];
+        
+        player = new Player();
+        enemies = []; projectiles = []; particles = []; collectibles = [];
+        finishLine = null; boss = null;
+        distance = 0;
+        
+        // Update UI
+        document.getElementById('levelBadge').innerText = `LEVEL ${lvl}: ${levelConfig.name}`;
+        document.getElementById('depthDisplay').innerText = levelConfig.depth;
+        document.getElementById('bossHud').classList.add('hidden');
+        updateHearts();
+    }
+
+    function spawnLogic() {
+        if(boss) return;
+
+        const spawns = levelConfig.spawns;
+        
+        if(Math.random() < spawns.jelly) enemies.push(new Enemy('jelly'));
+        if(Math.random() < spawns.mine) enemies.push(new Enemy('mine'));
+        if(Math.random() < spawns.shark) enemies.push(new Enemy('shark'));
+        if(Math.random() < spawns.oxygen) collectibles.push(new Collectible());
+
+        distance += 2;
+        
+        // Check level end condition
+        if(distance >= levelConfig.length && !finishLine && !boss) {
+            if(levelConfig.boss) {
+                boss = new Boss();
+            } else {
+                finishLine = new FinishLine();
+            }
+        }
+    }
+
+    function checkCollisions() {
+        projectiles.forEach((p, pIdx) => {
+            if(p instanceof MeleeHit) {
+                enemies.forEach(e => {
+                    if(!e.marked && rectIntersect(p.x-20, p.y-20, 40, 40, e.x-e.w/2, e.y-e.h/2, e.w, e.h)) {
+                        e.takeDamage();
+                    }
+                });
+                if(boss && rectIntersect(p.x-20, p.y-20, 40, 40, boss.x-boss.w/2, boss.y-boss.h/2, boss.w, boss.h)) {
+                    boss.takeDamage();
+                }
+            }
+        });
+
+        enemies.forEach(e => {
+            if(!e.marked && rectIntersect(player.x, player.y, player.w, player.h, e.x-e.w/2, e.y-e.h/2, e.w, e.h)) {
+                player.hit();
+                e.marked = true;
+                for(let i=0; i<10; i++) particles.push(new Particle(e.x, e.y, (Math.random()-0.5)*5, (Math.random()-0.5)*5, '#ef4444', 3));
+            }
+        });
+
+        collectibles.forEach(c => {
+            if(!c.marked && rectIntersect(player.x, player.y, player.w, player.h, c.x-c.size, c.y-c.size, c.size*2, c.size*2)) {
+                player.oxygen = Math.min(player.maxOx, player.oxygen + 25);
+                c.marked = true;
+                score += 50;
+            }
+        });
+
+        if(finishLine && finishLine.arrived && player.x + player.w > finishLine.x) {
+            levelComplete();
+        }
+    }
+
+    function rectIntersect(x1, y1, w1, h1, x2, y2, w2, h2) {
+        return x2 < x1 + w1 && x2 + w2 > x1 && y2 < y1 + h1 && y2 + h2 > y1;
+    }
+
+    function updateUI() {
+        document.getElementById('oxygenBar').style.width = (player.oxygen / player.maxOx * 100) + '%';
+        document.getElementById('scoreDisplay').innerText = Math.floor(score);
+    }
+
+    function updateHearts() {
+        const hearts = document.getElementById('heartsDisplay').children;
+        for(let i=0; i<3; i++) {
+            if(i < player.hp) hearts[i].classList.remove('lost');
+            else hearts[i].classList.add('lost');
+        }
+    }
+    
+    function updateBossBar() {
+        if(boss) {
+            const pct = (boss.hp / boss.maxHp) * 100;
+            document.getElementById('bossBar').style.width = pct + '%';
+        }
+    }
+
+    function flashDamage() {
+        const f = document.getElementById('damageFlash');
+        f.style.opacity = 1;
+        setTimeout(() => f.style.opacity = 0, 100);
+    }
+
+    // --- Main Loop ---
+
+    function animate() {
+        if(gameState !== 'PLAYING') return;
+        
+        // Background based on level
+        const colors = levelConfig.color.gradient;
+        const grd = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        grd.addColorStop(0, colors[0]);
+        grd.addColorStop(1, colors[1]);
+        ctx.fillStyle = grd;
+        ctx.fillRect(0,0,canvas.width, canvas.height);
+        
+        // Marine snow
+        ctx.fillStyle = 'rgba(255,255,255,0.1)';
+        for(let i=0; i<20; i++) {
+            let x = (Math.sin(i)*1000 + Date.now()/10 + i*100) % canvas.width;
+            let y = (i * 50) % canvas.height;
+            ctx.fillRect(x, y, 2, 2);
+        }
+
+        spawnLogic();
+
+        collectibles.forEach((c,i) => { c.update(); c.draw(); if(c.marked) collectibles.splice(i,1); });
+        
+        if(finishLine) { finishLine.update(); finishLine.draw(); }
+        if(boss) { boss.update(); boss.draw(); }
+        
+        enemies.forEach((e,i) => { e.update(); e.draw(); if(e.marked) enemies.splice(i,1); });
+        projectiles.forEach((p,i) => { p.update(); p.draw(); if(p.life<=0 || p.marked) projectiles.splice(i,1); });
+        particles.forEach((p,i) => { p.update(); p.draw(); if(p.life<=0) particles.splice(i,1); });
+
+        player.update();
+        player.draw();
+
+        checkCollisions();
+        updateUI();
+
+        animationId = requestAnimationFrame(animate);
+    }
+
+    // --- Control Flow ---
+
+    function startGame() {
+        document.getElementById('startScreen').classList.add('hidden');
+        document.getElementById('gameOverScreen').classList.add('hidden');
+        document.getElementById('victoryScreen').classList.add('hidden');
+        document.getElementById('uiLayer').classList.remove('hidden');
+        score = 0;
+        initLevel(1);
+        gameState = 'PLAYING';
+        animate();
+    }
+
+    function levelComplete() {
+        gameState = 'LEVEL_END';
+        cancelAnimationFrame(animationId);
+        
+        if(currentLevel >= MAX_LEVELS) {
+            victory();
+            return;
+        }
+        
+        document.getElementById('levelTitle').innerText = `LEVEL ${currentLevel} COMPLETE`;
+        document.getElementById('levelDesc').innerText = `Descending to ${LEVELS[currentLevel + 1].name}...`;
+        document.getElementById('levelScore').innerText = Math.floor(score);
+        document.getElementById('levelScreen').classList.remove('hidden');
+        document.getElementById('uiLayer').classList.add('hidden');
+    }
+
+    function nextLevel() {
+        document.getElementById('levelScreen').classList.add('hidden');
+        document.getElementById('uiLayer').classList.remove('hidden');
+        initLevel(currentLevel + 1);
+        gameState = 'PLAYING';
+        animate();
+    }
+
+    function victory() {
+        gameState = 'VICTORY';
+        cancelAnimationFrame(animationId);
+        document.getElementById('victoryScore').innerText = Math.floor(score);
+        document.getElementById('victoryScreen').classList.remove('hidden');
+        document.getElementById('uiLayer').classList.add('hidden');
+    }
+
+    function endGame(reason) {
+        gameState = 'GAMEOVER';
+        cancelAnimationFrame(animationId);
+        document.getElementById('endTitle').innerText = "MISSION FAILED";
+        document.getElementById('endReason').innerText = reason;
+        document.getElementById('finalScore').innerText = Math.floor(score);
+        document.getElementById('gameOverScreen').classList.remove('hidden');
+        document.getElementById('uiLayer').classList.add('hidden');
+    }
+
+    function resetGame() {
+        startGame();
+    }
+
+    // Initial Draw
+    ctx.fillStyle = '#000'; ctx.fillRect(0,0,canvas.width, canvas.height);
+
+</script>
+</body>
+</html>
